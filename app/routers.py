@@ -1,30 +1,30 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import models, schemas
-from app.database import get_db
+from . import models, schemas
+from .database import get_session
 
 router = APIRouter(prefix="/advertisement", tags=["advertisement"])
 
 
-@router.post("", response_model=schemas.AdvertisementOut, status_code=201)
-def create_ad(data: schemas.AdvertisementCreate, db: Session = Depends(get_db)):
-    ad = models.Advertisement(**data.model_dump())
-    db.add(ad)
-    db.commit()
-    db.refresh(ad)
+@router.post("", response_model=schemas.AdvertisementOut,
+             status_code=status.HTTP_201_CREATED)
+async def create_ad(payload: schemas.AdvertisementCreate,
+                    session: AsyncSession = Depends(get_session)):
+    ad = models.Advertisement(**payload.model_dump())
+    session.add(ad)
+    await session.commit()
+    await session.refresh(ad)
     return ad
 
 
 @router.get("", response_model=list[schemas.AdvertisementOut])
-def list_ads(
-    title: str | None = None,
-    author: str | None = None,
-    price__gte: float | None = None,
-    price__lte: float | None = None,
-    db: Session = Depends(get_db),
-):
+async def list_ads(title: str | None = None,
+                   author: str | None = None,
+                   price__gte: float | None = None,
+                   price__lte: float | None = None,
+                   session: AsyncSession = Depends(get_session)):
     stmt = select(models.Advertisement)
     if title:
         stmt = stmt.where(models.Advertisement.title.ilike(f"%{title}%"))
@@ -34,35 +34,44 @@ def list_ads(
         stmt = stmt.where(models.Advertisement.price >= price__gte)
     if price__lte is not None:
         stmt = stmt.where(models.Advertisement.price <= price__lte)
-    return list(db.scalars(stmt))
+    result = await session.scalars(stmt)
+    return list(result)
 
 
 @router.get("/{ad_id}", response_model=schemas.AdvertisementOut)
-def get_ad(ad_id: int, db: Session = Depends(get_db)):
-    ad = db.get(models.Advertisement, ad_id)
+async def get_ad(ad_id: int,
+                 session: AsyncSession = Depends(get_session)):
+    ad = (await session.scalars(
+        select(models.Advertisement).where(models.Advertisement.id == ad_id)
+    )).first()
     if ad is None:
         raise HTTPException(status_code=404, detail="Advertisement not found")
     return ad
 
 
 @router.patch("/{ad_id}", response_model=schemas.AdvertisementOut)
-def update_ad(
-    ad_id: int, data: schemas.AdvertisementUpdate, db: Session = Depends(get_db)
-):
-    ad = db.get(models.Advertisement, ad_id)
+async def update_ad(ad_id: int,
+                    payload: schemas.AdvertisementUpdate,
+                    session: AsyncSession = Depends(get_session)):
+    ad = (await session.scalars(
+        select(models.Advertisement).where(models.Advertisement.id == ad_id)
+    )).first()
     if ad is None:
         raise HTTPException(status_code=404, detail="Advertisement not found")
-    for field, value in data.model_dump(exclude_unset=True).items():
+    for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(ad, field, value)
-    db.commit()
-    db.refresh(ad)
+    await session.commit()
+    await session.refresh(ad)
     return ad
 
 
-@router.delete("/{ad_id}", status_code=204)
-def delete_ad(ad_id: int, db: Session = Depends(get_db)):
-    ad = db.get(models.Advertisement, ad_id)
+@router.delete("/{ad_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_ad(ad_id: int,
+                    session: AsyncSession = Depends(get_session)):
+    ad = (await session.scalars(
+        select(models.Advertisement).where(models.Advertisement.id == ad_id)
+    )).first()
     if ad is None:
         raise HTTPException(status_code=404, detail="Advertisement not found")
-    db.delete(ad)
-    db.commit()
+    await session.delete(ad)
+    await session.commit()
